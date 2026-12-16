@@ -78,3 +78,75 @@ canon.write_text(
     encoding="utf-8",
 )
 print("Loom-Mappings-Pruefung uebersprungen")
+
+# 5) Neuer Knoten 26.4 (Fabric): Der Upstream kennt nur 26.3. Der 26.4-Knoten wird aus dem
+#    26.3-Knoten abgeleitet (gleiche Quelltexte, gleiche Mixins), nur Versionen werden getauscht.
+#    NeoForge/Forge werden nicht gebaut.
+import shutil
+
+# 5a) Versions-Overlays kopieren (Mixins, Rezepte, fabric.mod.json)
+for rel in ("common/versions", "fabric/versions"):
+    src, dst = root / rel / "26.3", root / rel / "26.4"
+    assert src.is_dir(), f"{rel}/26.3 nicht gefunden"
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+print("Overlays fuer 26.4 angelegt")
+
+# 5b) Fabric-Buildscript: 26.3 -> 26.4
+b263 = (root / "fabric/build-263.gradle.kts").read_text(encoding="utf-8")
+b264 = b263
+for old, new in [
+    ('id("net.fabricmc.fabric-loom") version "1.17.21"', 'id("net.fabricmc.fabric-loom") version "1.19-SNAPSHOT"'),
+    ('val mcVersion = "26.3"', 'val mcVersion = "26.4"'),
+    ('val fabricLoaderVersion = "0.19.5"', 'val fabricLoaderVersion = "0.20.1"'),
+    ('val fabricApiVersion = "0.161.0+26.3"', 'val fabricApiVersion = "0.169.2+26.4"'),
+    ('"minecraft_version_range" to "[26.3,26.4)"', '"minecraft_version_range" to "[26.4,26.5)"'),
+    # Kompat-Bibliotheken und JEI-API gibt es nur fuer 26.3; fuer das Kompilieren reichen sie.
+]:
+    assert old in b264, f"build-263: '{old}' nicht gefunden"
+    b264 = b264.replace(old, new)
+(root / "fabric/build-264.gradle.kts").write_text(b264, encoding="utf-8")
+print("fabric/build-264.gradle.kts angelegt")
+
+# 5c) Knoten in settings.gradle.kts eintragen (root, common, fabric)
+settings = root / "settings.gradle.kts"
+out, branch = [], None
+for line in settings.read_text(encoding="utf-8").splitlines(keepends=True):
+    m = re.match(r'\s*branch\("(\w+)"\)', line)
+    if m:
+        branch = m.group(1)
+    out.append(line)
+    if re.match(r'\s*version\("26\.3", "26\.3"\)', line):
+        indent = re.match(r"\s*", line).group(0)
+        if branch is None:
+            out.append(f'{indent}version("26.4", "26.4")\n')
+        elif branch == "common":
+            out.append(f'{indent}version("26.4", "26.4")\n')
+        elif branch == "fabric":
+            out.append(f'{indent}version("26.4", "26.4").buildscript("build-264.gradle.kts")\n')
+text = "".join(out)
+assert text.count('version("26.4"') == 3, "settings.gradle.kts: 26.4-Knoten nicht dreimal eingetragen"
+settings.write_text(text, encoding="utf-8")
+print("settings.gradle.kts: Knoten 26.4 eingetragen")
+
+# 5d) Eigenschaften des Knotens (neoform wird fuer Fabric nicht aufgeloest)
+props = root / "stonecutter.properties.toml"
+ptext = props.read_text(encoding="utf-8")
+if '["26.4"]' not in ptext:
+    props.write_text(ptext.rstrip("\n") + '\n\n["26.4"]\ndeps.neoform = "26.3-1"\ndeps.java = "25"\n', encoding="utf-8")
+
+# 5e) JEI-Version fuer den gemeinsamen Teil (nur Konfiguration, wird fuer Fabric nicht geladen)
+cb = root / "common/build.gradle.kts"
+ctext = cb.read_text(encoding="utf-8")
+ctext, n = re.subn(r'(\s*)"26\.3" -> "31\.17\.0\.108"', r'\1"26.3" -> "31.17.0.108"\1"26.4" -> "31.17.0.108"', ctext)
+assert n == 1, "common/build.gradle.kts: JEI-Zeile nicht gefunden"
+cb.write_text(ctext, encoding="utf-8")
+
+# 5f) Loom 1.19 braucht ein neueres Gradle als der Upstream-Wrapper (9.6.0)
+wrapper = root / "gradle/wrapper/gradle-wrapper.properties"
+wtext = wrapper.read_text(encoding="utf-8")
+wtext = re.sub(r"gradle-[\d.]+-bin\.zip", "gradle-9.8.0-bin.zip", wtext)
+wtext = re.sub(r"(?m)^distributionSha256Sum=.*\n", "", wtext)
+wrapper.write_text(wtext, encoding="utf-8")
+print("Knoten 26.4 fertig, Gradle 9.8.0")
