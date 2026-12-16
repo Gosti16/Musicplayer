@@ -151,9 +151,16 @@ wtext = re.sub(r"(?m)^distributionSha256Sum=.*\n", "", wtext)
 wrapper.write_text(wtext, encoding="utf-8")
 print("Knoten 26.4 fertig, Gradle 9.8.0")
 
-# 6) Mth.clamp wurde in 26.4 entfernt -> Math.clamp
+# 6) Mth.clamp wurde in 26.4 entfernt
 for f in (root / "common/src/main/java").rglob("*.java"):
     t = f.read_bytes().decode("utf-8")
     if "Mth.clamp(" in t:
         f.write_bytes(t.replace("Mth.clamp(", "Math.clamp(").encode("utf-8"))
-print("Mth.clamp ersetzt")
+
+# 7) SimpleSoundInstance.forUI will jetzt ein Holder<SoundEvent>
+f = root / "common/src/main/java/com/kuronami/musicdiscmaker/client/AlbumScreen.java"
+t = f.read_bytes().decode("utf-8")
+old = "SimpleSoundInstance.forUI(sound, 1.0F, 0.6F)"
+assert t.count(old) == 1, "forUI nicht gefunden"
+f.write_bytes(t.replace(old, "SimpleSoundInstance.forUI(net.minecraft.core.Holder.direct(sound), 1.0F, 0.6F)").encode("utf-8"))
+print("Mth.clamp und forUI angepasst")
