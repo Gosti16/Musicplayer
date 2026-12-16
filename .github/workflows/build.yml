@@ -77,3 +77,66 @@ jobs:
         with:
           name: diagnose
           path: diag/
+      - name: Compile-Kit erstellen
+        if: always()
+        working-directory: upstream
+        run: |
+          mkdir -p ../kit/libs ../kit-out
+          cat > /tmp/cp.init.gradle <<'GRADLE'
+          allprojects {
+            if (path == ':fabric:${{ matrix.node }}') {
+              afterEvaluate {
+                tasks.register('dumpCp') {
+                  doLast {
+                    new File(System.getenv('CPFILE')).text = project.sourceSets.main.compileClasspath.files.join('\n')
+                  }
+                }
+              }
+            }
+          }
+          GRADLE
+          CPFILE="$PWD/../kit/classpath.txt" ./gradlew :fabric:${{ matrix.node }}:dumpCp -I /tmp/cp.init.gradle --no-daemon -q --dependency-verification=lenient || echo "dumpCp fehlgeschlagen"
+          wc -l ../kit/classpath.txt || true
+          N=0
+          while IFS= read -r J; do
+            case "$J" in
+              *.jar) N=$((N+1)); python3 _kit/strip_jar.py "$J" "../kit/libs/$(printf '%03d' $N)-$(basename "$J")" ;;
+            esac
+          done < ../kit/classpath.txt
+          cp -r common/versions/${{ matrix.node }}/build/generated/stonecutter/main/java ../kit/src-common
+          cp -r fabric/versions/${{ matrix.node }}/build/generated/stonecutter/main/java ../kit/src-fabric
+          cd ..
+          zip -q -r kit.zip kit
+          ls -la kit.zip
+          split -b 20m -d kit.zip kit-out/kit-teil-
+          ls -la kit-out
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('kit-out/kit-teil-00') != ''
+        with:
+          name: kit-1
+          path: kit-out/kit-teil-00
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('kit-out/kit-teil-01') != ''
+        with:
+          name: kit-2
+          path: kit-out/kit-teil-01
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('kit-out/kit-teil-02') != ''
+        with:
+          name: kit-3
+          path: kit-out/kit-teil-02
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('kit-out/kit-teil-03') != ''
+        with:
+          name: kit-4
+          path: kit-out/kit-teil-03
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('kit-out/kit-teil-04') != ''
+        with:
+          name: kit-5
+          path: kit-out/kit-teil-04
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('kit-out/kit-teil-05') != ''
+        with:
+          name: kit-6
+          path: kit-out/kit-teil-05
