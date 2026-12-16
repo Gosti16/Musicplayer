@@ -150,3 +150,10 @@ wtext = re.sub(r"gradle-[\d.]+-bin\.zip", "gradle-9.8.0-bin.zip", wtext)
 wtext = re.sub(r"(?m)^distributionSha256Sum=.*\n", "", wtext)
 wrapper.write_text(wtext, encoding="utf-8")
 print("Knoten 26.4 fertig, Gradle 9.8.0")
+
+# 6) Mth.clamp wurde in 26.4 entfernt -> Math.clamp
+for f in (root / "common/src/main/java").rglob("*.java"):
+    t = f.read_bytes().decode("utf-8")
+    if "Mth.clamp(" in t:
+        f.write_bytes(t.replace("Mth.clamp(", "Math.clamp(").encode("utf-8"))
+print("Mth.clamp ersetzt")
