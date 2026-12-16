@@ -51,22 +51,26 @@ jobs:
       - name: Minecraft-API auslesen (Diagnose)
         if: always()
         run: |
-          JAR=$(find ~/.gradle/caches -name '*.jar' -path '*26.4*' ! -name '*sources*' | grep -i minecraft | head -n 3)
-          echo "Gefundene Jars:"; echo "$JAR"
           mkdir -p diag
-          for J in $JAR; do
-            echo "=== $J ===" >> diag/klassen.txt
-            unzip -l "$J" | grep -E '/(SoundType|RenderPipelines|DynamicTexture|MinecartDispenseItemBehavior|Slot|MenuScreens|JukeboxSongPlayer|SoundManager)\.class' >> diag/klassen.txt || true
+          find / -name '*.jar' 2>/dev/null | grep -i minecraft | grep -v sources > diag/jars.txt || true
+          grep '26.4' diag/jars.txt > diag/jars264.txt || cp diag/jars.txt diag/jars264.txt
+          MC=$(xargs -r ls -S < diag/jars264.txt | head -n 1)
+          echo "Jar: $MC" | tee diag/info.txt
+          for NAME in Slot MenuScreens JukeboxSongPlayer SoundType RenderPipelines DynamicTexture \
+                      BlockEntity AbstractWidget AbstractButton AbstractSliderButton AbstractContainerScreen \
+                      Screen GuiGraphicsExtractor DyeColor RegistryFriendlyByteBuf FriendlyByteBuf \
+                      AbstractSoundInstance SoundManager SimpleSoundInstance \
+                      RangeSelectItemModelProperties ItemTintSources MinecartDispenseItemBehavior BlockBehaviour; do
+            CLS=$(unzip -Z1 "$MC" | grep -E "(^|/)${NAME}\.class$" | head -n 1 | sed 's/\.class$//; s#/#.#g')
+            echo "##### $NAME -> ${CLS:-NICHT GEFUNDEN}" >> diag/signaturen.txt
+            [ -n "$CLS" ] && javap -public -cp "$MC" "$CLS" >> diag/signaturen.txt 2>&1
           done
-          for J in $JAR; do
-            for C in net.minecraft.world.inventory.Slot net.minecraft.client.gui.screens.MenuScreens net.minecraft.world.item.JukeboxSongPlayer net.minecraft.client.sounds.SoundManager; do
-              javap -public -cp "$J" "$C" >> diag/signaturen.txt 2>/dev/null || true
-            done
+          BS=$(unzip -Z1 "$MC" | grep -E 'BlockBehaviour\$BlockStateBase\.class$' | head -n 1 | sed 's/\.class$//; s#/#.#g')
+          [ -n "$BS" ] && javap -public -cp "$MC" "$BS" >> diag/signaturen.txt 2>&1
+          for J in $(find / -name 'fabric-*rendering*.jar' 2>/dev/null | head -n 5); do
+            echo "##### $J" >> diag/fabric.txt; unzip -Z1 "$J" | grep -E 'Renderer|Registry' >> diag/fabric.txt
           done
-          for J in $(find ~/.gradle/caches -name 'fabric-rendering-v1*26.4*.jar' -o -name 'fabric-rendering-v1-30*.jar' | head -n 2); do
-            unzip -l "$J" | grep -E 'Renderer|Registry' >> diag/fabric-rendering.txt
-          done
-          cat diag/*.txt | head -300
+          wc -l diag/*.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
