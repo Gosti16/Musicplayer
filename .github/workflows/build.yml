@@ -52,23 +52,24 @@ jobs:
         if: always()
         run: |
           mkdir -p diag
-          find / -name '*.jar' 2>/dev/null | grep -i minecraft | grep -v sources > diag/jars.txt || true
-          grep '26.4' diag/jars.txt > diag/jars264.txt || cp diag/jars.txt diag/jars264.txt
-          MC=$(xargs -r ls -S < diag/jars264.txt | head -n 1)
+          MC=$(find / -name 'minecraft-merged-*-26.4.jar' 2>/dev/null | head -n 1)
           echo "Jar: $MC" | tee diag/info.txt
           for NAME in Slot MenuScreens JukeboxSongPlayer SoundType RenderPipelines DynamicTexture \
                       BlockEntity AbstractWidget AbstractButton AbstractSliderButton AbstractContainerScreen \
-                      Screen GuiGraphicsExtractor DyeColor RegistryFriendlyByteBuf FriendlyByteBuf \
+                      Screen GuiGraphicsExtractor DyeColor RegistryFriendlyByteBuf \
                       AbstractSoundInstance SoundManager SimpleSoundInstance \
-                      RangeSelectItemModelProperties ItemTintSources MinecartDispenseItemBehavior BlockBehaviour; do
-            CLS=$(unzip -Z1 "$MC" | grep -E "(^|/)${NAME}\.class$" | head -n 1 | sed 's/\.class$//; s#/#.#g')
-            echo "##### $NAME -> ${CLS:-NICHT GEFUNDEN}" >> diag/signaturen.txt
-            [ -n "$CLS" ] && javap -public -cp "$MC" "$CLS" >> diag/signaturen.txt 2>&1
+                      RangeSelectItemModelProperties ItemTintSources MinecartDispenseItemBehavior; do
+            for CLS in $(unzip -Z1 "$MC" | grep -E "(^|/)${NAME}\.class$" | head -n 3 | sed 's/\.class$//; s#/#.#g'); do
+              echo "##### $NAME -> $CLS" >> diag/signaturen.txt
+              javap -public -cp "$MC" "$CLS" >> diag/signaturen.txt 2>&1
+            done
           done
           BS=$(unzip -Z1 "$MC" | grep -E 'BlockBehaviour\$BlockStateBase\.class$' | head -n 1 | sed 's/\.class$//; s#/#.#g')
+          echo "##### BlockStateBase -> $BS" >> diag/signaturen.txt
           [ -n "$BS" ] && javap -public -cp "$MC" "$BS" >> diag/signaturen.txt 2>&1
-          for J in $(find / -name 'fabric-*rendering*.jar' 2>/dev/null | head -n 5); do
-            echo "##### $J" >> diag/fabric.txt; unzip -Z1 "$J" | grep -E 'Renderer|Registry' >> diag/fabric.txt
+          for J in $(find / -name 'fabric-*+*a2.jar' 2>/dev/null | grep -v sources | grep -v remapped); do
+            echo "##### $J" >> diag/fabric.txt
+            unzip -Z1 "$J" | grep -E 'Renderer|Registr|Screen|Tint|ItemModel|Propert' | grep -v '/impl/' | grep -v '/mixin/' >> diag/fabric.txt
           done
           wc -l diag/*.txt
       - uses: actions/upload-artifact@v4
