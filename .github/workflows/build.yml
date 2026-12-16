@@ -48,3 +48,27 @@ jobs:
         with:
           name: music-disc-maker-custom-${{ matrix.node }}
           path: out/*.jar
+      - name: Minecraft-API auslesen (Diagnose)
+        if: always()
+        run: |
+          JAR=$(find ~/.gradle/caches -name '*.jar' -path '*26.4*' ! -name '*sources*' | grep -i minecraft | head -n 3)
+          echo "Gefundene Jars:"; echo "$JAR"
+          mkdir -p diag
+          for J in $JAR; do
+            echo "=== $J ===" >> diag/klassen.txt
+            unzip -l "$J" | grep -E '/(SoundType|RenderPipelines|DynamicTexture|MinecartDispenseItemBehavior|Slot|MenuScreens|JukeboxSongPlayer|SoundManager)\.class' >> diag/klassen.txt || true
+          done
+          for J in $JAR; do
+            for C in net.minecraft.world.inventory.Slot net.minecraft.client.gui.screens.MenuScreens net.minecraft.world.item.JukeboxSongPlayer net.minecraft.client.sounds.SoundManager; do
+              javap -public -cp "$J" "$C" >> diag/signaturen.txt 2>/dev/null || true
+            done
+          done
+          for J in $(find ~/.gradle/caches -name 'fabric-rendering-v1*26.4*.jar' -o -name 'fabric-rendering-v1-30*.jar' | head -n 2); do
+            unzip -l "$J" | grep -E 'Renderer|Registry' >> diag/fabric-rendering.txt
+          done
+          cat diag/*.txt | head -300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnose
+          path: diag/
