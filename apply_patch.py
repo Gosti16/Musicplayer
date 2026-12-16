@@ -164,3 +164,115 @@ old = "SimpleSoundInstance.forUI(sound, 1.0F, 0.6F)"
 assert t.count(old) == 1, "forUI nicht gefunden"
 f.write_bytes(t.replace(old, "SimpleSoundInstance.forUI(net.minecraft.core.Holder.direct(sound), 1.0F, 0.6F)").encode("utf-8"))
 print("Mth.clamp und forUI angepasst")
+
+# 8) Hilfswerkzeug fuer den Compile-Kit (wird nur von der Workflow-Diagnose benutzt)
+kit_dir = root / "_kit"
+kit_dir.mkdir(exist_ok=True)
+(kit_dir / "strip_jar.py").write_text(r'''#!/usr/bin/env python3
+"""Verkleinert ein Jar fuer reines Kompilieren: entfernt die Methodenrümpfe (Code-Attribute),
+alle Nicht-Klassen-Dateien und setzt die Klassenversion auf Java 21 (65), damit auch ein
+aelteres javac die Klassen lesen kann.
+
+Aufruf: strip_jar.py <eingabe.jar> <ausgabe.jar>
+"""
+import struct
+import sys
+import zipfile
+
+MAX_MAJOR = 65  # Java 21
+
+
+def strip_class(data: bytes) -> bytes:
+    magic, minor, major = struct.unpack_from(">IHH", data, 0)
+    if magic != 0xCAFEBABE:
+        raise ValueError("keine Klassendatei")
+    pos = 8
+    (cp_count,) = struct.unpack_from(">H", data, pos)
+    pos += 2
+    utf8 = {}
+    i = 1
+    cp_start = pos
+    while i < cp_count:
+        tag = data[pos]
+        if tag == 1:
+            (ln,) = struct.unpack_from(">H", data, pos + 1)
+            utf8[i] = data[pos + 3:pos + 3 + ln]
+            pos += 3 + ln
+        elif tag in (3, 4, 9, 10, 11, 12, 17, 18):
+            pos += 5
+        elif tag in (5, 6):
+            pos += 9
+            i += 1
+        elif tag in (7, 8, 16, 19, 20):
+            pos += 3
+        elif tag == 15:
+            pos += 4
+        else:
+            raise ValueError(f"unbekannter Constant-Pool-Tag {tag}")
+        i += 1
+    cp_end = pos
+
+    out = bytearray()
+    out += struct.pack(">IHH", magic, 0, min(major, MAX_MAJOR))
+    out += struct.pack(">H", cp_count)
+    out += data[cp_start:cp_end]
+
+    # access_flags, this_class, super_class, interfaces
+    head = pos
+    (iface_count,) = struct.unpack_from(">H", data, head + 6)
+    pos = head + 8 + 2 * iface_count
+    out += data[head:pos]
+
+    def copy_attrs(pos, drop_code):
+        (n,) = struct.unpack_from(">H", data, pos)
+        pos += 2
+        kept = bytearray()
+        kept_n = 0
+        for _ in range(n):
+            name_idx, length = struct.unpack_from(">HI", data, pos)
+            body_end = pos + 6 + length
+            name = utf8.get(name_idx, b"")
+            if not (drop_code and name == b"Code"):
+                kept += data[pos:body_end]
+                kept_n += 1
+            pos = body_end
+        return pos, struct.pack(">H", kept_n) + bytes(kept)
+
+    for _members in range(2):  # fields, methods
+        (n,) = struct.unpack_from(">H", data, pos)
+        pos += 2
+        out += struct.pack(">H", n)
+        for _ in range(n):
+            out += data[pos:pos + 6]  # access, name, descriptor
+            pos += 6
+            pos, attrs = copy_attrs(pos, drop_code=(_members == 1))
+            out += attrs
+    pos, attrs = copy_attrs(pos, drop_code=False)
+    out += attrs
+    return bytes(out)
+
+
+def main(src, dst):
+    kept = skipped = failed = 0
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zout:
+        for info in zin.infolist():
+            name = info.filename
+            if not name.endswith(".class") or name.endswith("module-info.class"):
+                skipped += 1
+                continue
+            if name.startswith("META-INF/versions/"):
+                skipped += 1
+                continue
+            try:
+                zout.writestr(name, strip_class(zin.read(name)))
+                kept += 1
+            except Exception as exc:  # defekte/ungewoehnliche Klasse nicht mitnehmen
+                failed += 1
+                print(f"  uebersprungen: {name}: {exc}", file=sys.stderr)
+    print(f"{src}: {kept} Klassen, {skipped} Dateien ausgelassen, {failed} Fehler")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])
+''', encoding="utf-8")
+print("Werkzeug _kit/strip_jar.py angelegt")
