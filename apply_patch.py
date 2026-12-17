@@ -165,6 +165,120 @@ assert t.count(old) == 1, "forUI nicht gefunden"
 f.write_bytes(t.replace(old, "SimpleSoundInstance.forUI(net.minecraft.core.Holder.direct(sound), 1.0F, 0.6F)").encode("utf-8"))
 print("Mth.clamp und forUI angepasst")
 
+# 9) API-Anpassungen fuer Minecraft 26.4
+def _port264():
+
+
+    RULES = []   # (name, regex, replacement, flags)
+    def rule(name, pat, rep, flags=0):
+        RULES.append((name, re.compile(pat, flags), rep))
+
+    SEC = "net.minecraft.world.inventory.Slot.Section"
+    # --- Imports / Pipelines
+    rule("import RenderPipelines", r"import net\.minecraft\.client\.renderer\.RenderPipelines;", "import net.minecraft.client.gui.GuiPipeline;")
+    rule("GUI_TEXTURED", r"RenderPipelines\.GUI_TEXTURED", "GuiPipeline.TEXTURED")
+    # --- Slots
+    rule("Slot inv", r"new Slot\((\w+), (col \+ row \* 9 \+ 9),", rf"new Slot(\1, \2, ")  # placeholder, replaced below
+    RULES.pop()
+    rule("Slot super", r"super\((\w+), slot, x, y\);", rf"super(\1, slot, x, y, {SEC}.CONTAINER);")
+    # --- GUI Signaturen ohne Mausparameter
+    rule("extract sig4", r"void (extractBackground|extractContents|extractWidgetRenderState)\(GuiGraphicsExtractor (\w+), int mouseX, int mouseY, float partialTick\) \{",
+         r"void \1(GuiGraphicsExtractor \2) {\n        final int mouseX = \2.mouseX(); final int mouseY = \2.mouseY(); final float partialTick = \2.partialTicks();")
+    rule("extract sig3", r"void (extractLabels)\(GuiGraphicsExtractor (\w+), int mouseX, int mouseY\) \{",
+         r"void \1(GuiGraphicsExtractor \2) {\n        final int mouseX = \2.mouseX(); final int mouseY = \2.mouseY();")
+    rule("super extractBackground", r"super\.extractBackground\((\w+), mouseX, mouseY, partialTick\);", r"super.extractBackground(\1);")
+    rule("super extractLabels", r"super\.extractLabels\((\w+), mouseX, mouseY\);", r"super.extractLabels(\1);")
+    rule("isHoveredOrFocused", r"isHoveredOrFocused\(\)", "isHighlighted()")
+    rule("extractTooltip", r"protected void extractTooltip\(GuiGraphicsExtractor (\w+), int mouseX, int mouseY\) \{\s*super\.extractTooltip\(\1, mouseX, mouseY\);",
+         r"public void extractContents(GuiGraphicsExtractor \1) {\n        final int mouseX = \1.mouseX(); final int mouseY = \1.mouseY();\n        super.extractContents(\1);")
+    rule("jukebox tick", r'@Inject\(method = "tick", at = @At\("TAIL"\)\)(\s*private static void musicdiscmaker\$mirrorAlbum)', r'@Inject(method = {"tickWithRecord", "tickWithoutRecord"}, at = @At("TAIL"))\1')
+    # --- Kleinkram
+    rule("Mth.clamp", r"Mth\.clamp\(", "Math.clamp(")
+    rule("DebugFact", r"this\.library\.getChannelDebugString\(\)", "StreamingChannelPool.debugString(this.library)")
+    rule("getString(int)", r"Component\.literal\(part\.getString\(\)\)", "Component.literal(part.getString(Integer.MAX_VALUE))")
+    rule("registryAccess", r"(input|output)\.registryAccess\(\)", r"net.minecraft.client.Minecraft.getInstance().level.registryAccess()")
+
+
+    # --- Slot Rand: multi-line Slots
+    rule("Slot inv multi", r"addSlot\(new Slot\(playerInventory, (col \+ row \* 9 \+ 9,\s*[^;]*?)\)\);", rf"addSlot(new Slot(playerInventory, \1, {SEC}.INVENTORY));")
+    rule("Slot hotbar multi", r"addSlot\(new Slot\(playerInventory, (col,\s*[^;]*?)\)\);", rf"addSlot(new Slot(playerInventory, \1, {SEC}.HOTBAR));")
+    # --- Debug-String
+    rule("pool pattern", r'"\^Sounds: \(\\\\d\+\)/\(\\\\d\+\) \\\\\+ \(\\\\d\+\)/\(\\\\d\+\)\$"',
+         r'"^(?:Sounds: )?(\\\\d+)/(\\\\d+)(?: static)? \\\\+ (\\\\d+)/(\\\\d+)(?: streaming)?$"')
+    rule("pool helper", r"(    private StreamingChannelPool\(\) \{\s*\})",
+         r"""\1
+
+        public static String debugString(com.mojang.blaze3d.audio.Library library) {
+            final net.minecraft.client.gui.components.debug.DebugFact fact = new net.minecraft.client.gui.components.debug.DebugFact();
+            library.getChannelDebugString(fact);
+            return fact.result().getString();
+        }""")
+    # --- Sounds
+    rule("resolve sig", r"public (?:net\.minecraft\.client\.sounds\.)?WeighedSoundEvents getOrResolve\(SoundManager (\w+)\) \{\s*(?:final )?(?:net\.minecraft\.client\.sounds\.)?WeighedSoundEvents result = super\.getOrResolve\(\1\);",
+         r"public boolean resolveAndSelectSound(SoundManager \1) {\n        final boolean result = super.resolveAndSelectSound(\1);")
+    rule("EMPTY_SOUND", r"this\.sound != null && this\.sound != SoundManager\.EMPTY_SOUND", "result && this.sound != null")
+    # --- Dye
+    rule("dye color", r"dye\.getTextColor\(\)", "mdmTextColor(dye)")
+    rule("dye helper", r"(    private AlbumDyeTint\(\) \{ \}\n)", r"""\1
+        private static int mdmTextColor(DyeColor d) {
+            return switch (d) {
+                case WHITE -> 0xF0F0F0; case ORANGE -> 0xEB8844; case MAGENTA -> 0xC354CD; case LIGHT_BLUE -> 0x6689D3;
+                case YELLOW -> 0xDECF2A; case LIME -> 0x41CD34; case PINK -> 0xD88198; case GRAY -> 0x434343;
+                case LIGHT_GRAY -> 0xABABAB; case CYAN -> 0x287697; case PURPLE -> 0x7B2FBE; case BLUE -> 0x253192;
+                case BROWN -> 0x51301A; case GREEN -> 0x3B511A; case RED -> 0xB3312C; case BLACK -> 0x1E1B1B;
+            };
+        }
+    """)
+    # --- SoundType
+    rule("SoundType import", r"import net\.minecraft\.world\.level\.block\.SoundType;\n", "")
+    rule("SoundType BoomboxItem", r"final SoundType sound = state\.getSoundType\(\);\s*level\.playSound\(\(Entity\) null, pos, sound\.getPlaceSound\(\), SoundSource\.BLOCKS,\s*\(sound\.getVolume\(\) \+ 1\.0F\) / 2\.0F, sound\.getPitch\(\) \* ([0-9.]+F?)\);",
+         r"level.playSound((Entity) null, pos, net.minecraft.sounds.SoundEvents.ITEM_FRAME_PLACE, SoundSource.BLOCKS, 1.0F, \1);")
+    rule("SoundType Pedestal", r"final SoundType sound = state\.getSoundType\(\);\s*level\.playSound\(\(Entity\) null, pos, sound\.getPlaceSound\(\), SoundSource\.BLOCKS,\s*\(sound\.getVolume\(\) \+ 1\.0F\) / 2\.0F, sound\.getPitch\(\) \* pitch\);",
+         r"level.playSound((Entity) null, pos, net.minecraft.sounds.SoundEvents.ITEM_FRAME_PLACE, SoundSource.BLOCKS, 1.0F, pitch);")
+    # --- BlockEntity sync
+    rule("getUpdateTag", r"getUpdateTag\(HolderLookup\.Provider registries\)", "getUpdateTag(net.minecraft.core.HolderGetter.Provider registries)")
+    # --- Jukebox song player
+    rule("JukeboxSongPlayer", r"new JukeboxSongPlayer\(this::onSongChanged, this\.getBlockPos\(\)\)", "new JukeboxSongPlayer(this::onSongChanged, this.getBlockPos(), () -> true)")
+    # --- Dispenser (Item ist nicht craftbar -> Dispenser-Platzierung entfaellt)
+    rule("dispenser", r"DispenserBlock\.registerBehavior\(this,\s*new MinecartDispenseItemBehavior\([^;]*?\)\);", "")
+    rule("dispenser import", r"import net\.minecraft\.core\.dispenser\.MinecartDispenseItemBehavior;\n", "")
+    rule("createMinecart", r"final GoldenJukeboxMinecartEntity cart = AbstractMinecart\.createMinecart\(serverLevel,\s*spawn\.x, spawn\.y, spawn\.z, ModEntities\.GOLDEN_JUKEBOX_MINECART\.get\(\),\s*EntitySpawnReason\.DISPENSER, stack, context\.getPlayer\(\)\);",
+         r"final GoldenJukeboxMinecartEntity cart = (GoldenJukeboxMinecartEntity) AbstractMinecart.createMinecart(serverLevel,\n                    spawn.x, spawn.y, spawn.z,\n                    EntitySpawnReason.DISPENSER, stack, context.getPlayer());")
+    # --- Jacket texture
+    rule("DynamicTexture import", r"import net\.minecraft\.client\.renderer\.texture\.DynamicTexture;\n", "")
+    rule("DynamicTexture use", r"\.register\(rl, new DynamicTexture\(\(\) -> \"mdm_jacket/\" \+ hash, image\)\);",
+         r'.registerProvider(rl, new net.minecraft.client.renderer.texture.ExternalTextureProvider(net.minecraft.client.renderer.texture.TextureResources.from2dImage(() -> "mdm_jacket/" + hash, image)));')
+    # --- Registrierungen
+    rule("MenuScreens", r"MenuScreens\.register\((ModMenus\.\w+\.get\(\)), (\w+)::new\);",
+         r"MenuScreens.register((net.minecraft.core.WritableRegistry<net.minecraft.client.gui.screens.MenuScreens.ScreenConstructor<?, ?>>) (Object) net.minecraft.client.core.registries.BuiltInClientRegistries.MENU_SCREEN, \1, \2::new);")
+    rule("BER", r"BlockEntityRendererRegistry\.register\(([^,]+), (\w+)::new\);",
+         r"net.minecraft.client.renderer.blockentity.BlockEntityRenderers.register((net.minecraft.core.WritableRegistry) (Object) net.minecraft.client.core.registries.BuiltInClientRegistries.BLOCK_ENTITY_RENDERER, \1, \2::new);")
+    rule("ER", r"EntityRendererRegistry\.register\(([^,]+), (\w+)::new\);",
+         r"net.minecraft.client.renderer.entity.EntityRenderers.register(net.minecraft.client.core.registries.BuiltInClientRegistries.ENTITY_RENDERER, \1, \2::new);")
+    rule("BER import", r"import net\.fabricmc\.fabric\.api\.client\.rendering\.v1\.(BlockEntityRendererRegistry|EntityRendererRegistry);\n", "")
+    rule("range mapper", r"RangeSelectItemModelProperties\.ID_MAPPER\.put\(\s*(id\(\"\w+\"\)),\s*(\w+\.MAP_CODEC)\);",
+         r"net.minecraft.core.Registry.register(net.minecraft.client.core.registries.BuiltInClientRegistries.RANGE_SELECT_ITEM_MODEL_PROPERTY_TYPE, \1, \2);")
+    rule("tint mapper", r"ItemTintSources\.ID_MAPPER\.put\(\s*(id\(\"\w+\"\)),\s*(\w+\.MAP_CODEC)\);",
+         r"net.minecraft.core.Registry.register(net.minecraft.client.core.registries.BuiltInClientRegistries.ITEM_TINT_SOURCE_TYPE, \1, \2);")
+
+    def apply(dirs):
+        counts = {r[0]: 0 for r in RULES}
+        for d in dirs:
+            for f in Path(d).rglob("*.java"):
+                t = f.read_bytes().decode("utf-8"); o = t
+                for name, rx, rep in RULES:
+                    t, n = rx.subn(rep, t); counts[name] += n
+                if t != o: f.write_bytes(t.encode("utf-8"))
+        return counts
+
+
+    c = apply([root / "common/src/main/java", root / "fabric/src/main/java"])
+    for k, v in c.items():
+        print(f"{v:4d}  {k}")
+    missing = [k for k, v in c.items() if v == 0 and k != "Mth.clamp"]
+    assert not missing, f"Regeln ohne Treffer: {missing}"
+_port264()
+
 # 8) Hilfswerkzeug fuer den Compile-Kit (wird nur von der Workflow-Diagnose benutzt)
 kit_dir = root / "_kit"
 kit_dir.mkdir(exist_ok=True)
