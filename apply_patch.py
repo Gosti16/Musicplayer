@@ -196,7 +196,7 @@ def _port264():
     rule("Mth.clamp", r"Mth\.clamp\(", "Math.clamp(")
     rule("DebugFact", r"this\.library\.getChannelDebugString\(\)", "StreamingChannelPool.debugString(this.library)")
     rule("getString(int)", r"Component\.literal\(part\.getString\(\)\)", "Component.literal(part.getString(Integer.MAX_VALUE))")
-    rule("registryAccess", r"(input|output)\.registryAccess\(\)", r"net.minecraft.client.Minecraft.getInstance().level.registryAccess()")
+    rule("registryAccess", r"new RegistryFriendlyByteBuf\((slice|scratch), (input|output)\.registryAccess\(\)\)", r"new RegistryFriendlyByteBuf(\1, \2.registries(), \2.ids())")
 
 
     # --- Slot Rand: multi-line Slots
